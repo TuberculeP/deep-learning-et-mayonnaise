@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Gesture stream</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 480px;
+        margin: 3rem auto;
+        color: #222;
+      }
+      #status {
+        font-size: 0.85rem;
+        color: #888;
+        margin-bottom: 1.5rem;
+      }
+      #gesture {
+        font-size: 2.5rem;
+        font-weight: 700;
+        margin-bottom: 1.5rem;
+      }
+      .bar-row {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        margin-bottom: 0.5rem;
+      }
+      .bar-label {
+        width: 90px;
+        font-size: 0.9rem;
+      }
+      .bar-track {
+        flex: 1;
+        background: #eee;
+        border-radius: 4px;
+        height: 14px;
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        background: #3b82f6;
+        transition: width 0.1s linear;
+      }
+      .bar-fill.active {
+        background: #16a34a;
+      }
+      #gesture-image {
+        display: block;
+        max-width: 100%;
+        margin-top: 1.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status">connexion...</div>
+    <div id="gesture">-</div>
+    <div id="bars"></div>
+    <img id="gesture-image" alt="" hidden />
+
+    <script>
+      const WS_URL = "ws://localhost:8080";
+      const statusEl = document.getElementById("status");
+      const gestureEl = document.getElementById("gesture");
+      const barsEl = document.getElementById("bars");
+      const gestureImageEl = document.getElementById("gesture-image");
+
+      // Matches model_export_meta.json "classes" — one image per gesture.
+      const GESTURE_IMAGES = {
+        circle: "images/circle.png",
+        horizontal: "images/horizontal.png",
+        static: "images/static.png",
+        vertical: "images/vertical.png",
+      };
+
+      function connect() {
+        const ws = new WebSocket(WS_URL);
+
+        ws.onopen = () => {
+          statusEl.textContent = `connecté à ${WS_URL}`;
+        };
+
+        ws.onclose = () => {
+          statusEl.textContent = "déconnecté, nouvelle tentative dans 1s...";
+          setTimeout(connect, 1000);
+        };
+
+        ws.onerror = () => ws.close();
+
+        ws.onmessage = (event) => {
+          const data = JSON.parse(event.data);
+          render(data);
+        };
+      }
+
+      // The board sends raw logits (its last layer is a plain nn.Linear,
+      // no softmax) — normalize them here so the bars reflect relative
+      // confidence instead of arbitrary, possibly negative, magnitudes.
+      function softmax(values) {
+        const max = Math.max(...values);
+        const exps = values.map((v) => Math.exp(v - max));
+        const sum = exps.reduce((a, b) => a + b, 0);
+        return exps.map((v) => v / sum);
+      }
+
+      function render({ gesture, scores }) {
+        gestureEl.textContent = gesture;
+
+        const imageSrc = GESTURE_IMAGES[gesture];
+        if (imageSrc) {
+          gestureImageEl.src = imageSrc;
+          gestureImageEl.alt = gesture;
+          gestureImageEl.hidden = false;
+        } else {
+          gestureImageEl.hidden = true;
+        }
+
+        const names = Object.keys(scores);
+        const probabilities = softmax(Object.values(scores));
+
+        barsEl.innerHTML = "";
+        names.forEach((name, i) => {
+          const row = document.createElement("div");
+          row.className = "bar-row";
+
+          const label = document.createElement("div");
+          label.className = "bar-label";
+          label.textContent = name;
+
+          const track = document.createElement("div");
+          track.className = "bar-track";
+
+          const fill = document.createElement("div");
+          fill.className = "bar-fill" + (name === gesture ? " active" : "");
+          fill.style.width = `${probabilities[i] * 100}%`;
+
+          track.appendChild(fill);
+          row.appendChild(label);
+          row.appendChild(track);
+          barsEl.appendChild(row);
+        });
+      }
+
+      connect();
+    </script>
+  </body>
+</html>
